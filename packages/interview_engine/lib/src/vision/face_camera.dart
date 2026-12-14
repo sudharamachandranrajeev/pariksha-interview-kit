@@ -38,17 +38,18 @@ String cameraLabel(String name) {
   return m?.group(1) ?? name;
 }
 
-/// A camera that opened but sent no picture in time.
-class CameraSilent implements Exception {
-  const CameraSilent(this.camera, this.waited);
-  final String camera;
-  final Duration waited;
+/// A camera that did not give a picture, with the reason the system gave
+/// (or what was seen, when the system gave none).
+class CameraUnavailable implements Exception {
+  const CameraUnavailable(this.camera, this.reason);
+  final String camera, reason;
 
   @override
-  String toString() =>
-      'no picture came from ${cameraLabel(camera)} in ${waited.inSeconds} seconds. Another app may be using '
-      'it, or it is switched off or covered. Choose another camera, or close the other app and try again.';
+  String toString() => '${cameraLabel(camera)} is not available: $reason';
 }
+
+String _reasonOf(CameraException e) =>
+    [e.code, if (e.description case final d? when d.isNotEmpty && d != e.code) d].join(': ');
 
 /// A camera with a face box. [boxes] and [fps] update as frames arrive.
 class FaceCamera {
@@ -80,13 +81,14 @@ class FaceCamera {
 
   /// Opens the camera named [camera] (when it is there), else the first
   /// front camera, else any camera, and starts looking for a face with the
-  /// BlazeFace model at [modelPath]. Throws when no picture arrives within
-  /// [firstFrame]: a camera that another app holds, or one that is switched
-  /// off or shuttered, opens without an error but sends nothing.
+  /// BlazeFace model at [modelPath]. Throws [CameraUnavailable] with the
+  /// system's reason when the camera fails, and when it opens but no picture
+  /// arrives within [firstFrame] (it can open without an error and send
+  /// nothing).
   static Future<FaceCamera> open(
     String modelPath, {
     String? camera,
-    Duration firstFrame = const Duration(seconds: 8),
+    Duration firstFrame = const Duration(seconds: 10),
   }) async {
     final cams = await availableCameras();
     if (cams.isEmpty) throw StateError('No camera was found.');
@@ -101,16 +103,38 @@ class FaceCamera {
       enableAudio: false,
       imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.yuv420 : ImageFormatGroup.bgra8888,
     );
-    await controller.initialize();
+    try {
+      await controller.initialize();
+    } on CameraException catch (e) {
+      await controller.dispose();
+      throw CameraUnavailable(cam.name, _reasonOf(e));
+    }
     final fc = FaceCamera._(controller, BlazeFaceDetector.open(modelPath));
     fc._window.start();
-    await controller.startImageStream(fc._onFrame);
-    try {
-      await fc._first.future.timeout(firstFrame);
-    } on TimeoutException {
-      await fc.close();
-      throw CameraSilent(cam.name, firstFrame);
+    // The platform reports a camera that stops or never starts sending
+    // (camera_desktop on Windows: after 8 seconds) as the controller's error.
+    void onError() {
+      final d = controller.value.errorDescription;
+      if (d != null && !fc._first.isCompleted) fc._first.completeError(CameraUnavailable(cam.name, d));
     }
+
+    controller.addListener(onError);
+    try {
+      await controller.startImageStream(fc._onFrame);
+      await fc._first.future.timeout(
+        firstFrame,
+        onTimeout: () => throw CameraUnavailable(
+          cam.name,
+          'it opened but sent no picture in ${firstFrame.inSeconds} seconds, and the system gave no reason',
+        ),
+      );
+    } on Object catch (e) {
+      controller.removeListener(onError);
+      await fc.close();
+      if (e is CameraException) throw CameraUnavailable(cam.name, _reasonOf(e));
+      rethrow;
+    }
+    controller.removeListener(onError);
     return fc;
   }
 

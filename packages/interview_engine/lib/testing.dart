@@ -18,7 +18,7 @@ import 'src/json.dart';
 import 'src/video/video_takes.dart';
 import 'src/vision/blazeface.dart';
 import 'src/vision/camera_coach.dart';
-import 'src/vision/face_camera.dart' show CameraSilent;
+import 'src/vision/face_camera.dart' show CameraUnavailable;
 import 'src/vision/setup_check.dart';
 import 'src/voice/lab.dart' show Pcm;
 import 'src/voice/models.dart';
@@ -222,9 +222,9 @@ class FakeCamera implements CoachCamera {
   FakeCamera({this.ready = true, this.recorder, this.names = const ['Fake camera'], this.silent = const {}});
   bool ready;
 
-  /// The cameras it lists, and those that open but send no picture.
+  /// The cameras it lists, and those that fail, with the reason given.
   final List<String> names;
-  final Set<String> silent;
+  final Map<String, String> silent;
 
   /// The camera each [open] asked for.
   final asked = <String?>[];
@@ -248,7 +248,7 @@ class FakeCamera implements CoachCamera {
   Future<CoachFeed> open({String? camera}) async {
     asked.add(camera);
     final name = names.contains(camera) ? camera! : names.first;
-    if (silent.contains(name)) throw CameraSilent(name, const Duration(seconds: 8));
+    if (silent[name] case final why?) throw CameraUnavailable(name, why);
     final r = recorder;
     final f = r == null ? FakeFeed() : FakeRecordingFeed(r);
     feeds.add(f);
