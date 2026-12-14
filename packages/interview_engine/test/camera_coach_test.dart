@@ -254,10 +254,40 @@ void main() {
       expect(c.error, contains('did not open'));
       c.dispose();
     });
+
+    test('the chosen camera is the one opened; a silent one says why and stays off', () async {
+      const hp = r'Laptop Camera (\\?\usb#vid_1234&pid_0001&mi_00#1&aaaa&0&0000#{e5323777})';
+      const link = r'Desk Camera (\\?\usb#vid_1234&pid_0002&mi_00#1&bbbb&0&0000#{e5323777})';
+      final cam = FakeCamera(names: [hp, link], silent: {hp});
+      expect(await cam.cameras(), [hp, link]);
+      expect(cameraLabel(hp), 'Laptop Camera');
+      expect(cameraLabel('/dev/video0'), '/dev/video0');
+      expect(cameraLabel('USB Camera (/dev/video2)'), 'USB Camera');
+      expect(cameraLabel('Front Camera (2)'), 'Front Camera (2)', reason: 'only device paths are dropped');
+
+      final c = CameraCoach();
+      await c.turnOn(cam);
+      expect(c.on, isFalse, reason: 'with no choice the first camera opens, and it sent nothing');
+      expect(c.error, contains('no picture came from Laptop Camera in 8 seconds'));
+      expect(c.error, contains('Choose another camera'));
+
+      await c.turnOn(cam, choice: link);
+      expect((c.on, c.error), (true, null));
+      expect(cam.asked, [null, link]);
+      await c.turnOff();
+      c.dispose();
+    });
+  });
+
+  test('the chosen camera stays on this device only', () {
+    const d = InterviewDevice(camera: 'Desk Camera');
+    expect(InterviewDevice.fromJson(d.toJson()).camera, 'Desk Camera');
+    expect(InterviewDevice.fromJson(const {}).camera, '', reason: 'empty: the usual camera');
+    expect(d.copyWith(captions: false).camera, 'Desk Camera');
   });
 }
 
 class _Broken extends FakeCamera {
   @override
-  Future<CoachFeed> open() async => throw StateError('No camera was found.');
+  Future<CoachFeed> open({String? camera}) async => throw StateError('No camera was found.');
 }

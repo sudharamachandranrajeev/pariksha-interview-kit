@@ -7,6 +7,7 @@
 /// still dropped.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
@@ -28,6 +29,25 @@ Frame frameOf(CameraImage img) {
   }
   final p = img.planes.first;
   return Frame.bgra(img.width, img.height, p.bytes, p.bytesPerRow);
+}
+
+/// A camera's platform name as people know it: desktop names carry the
+/// device path in brackets ("HD Camera (\\?\usb#...)"), which is dropped.
+String cameraLabel(String name) {
+  final m = RegExp(r'^(.*\S)\s*\((?:\\\\\?\\|/dev/)[^()]*\)$').firstMatch(name);
+  return m?.group(1) ?? name;
+}
+
+/// A camera that opened but sent no picture in time.
+class CameraSilent implements Exception {
+  const CameraSilent(this.camera, this.waited);
+  final String camera;
+  final Duration waited;
+
+  @override
+  String toString() =>
+      'no picture came from ${cameraLabel(camera)} in ${waited.inSeconds} seconds. Another app may be using '
+      'it, or it is switched off or covered. Choose another camera, or close the other app and try again.';
 }
 
 /// A camera with a face box. [boxes] and [fps] update as frames arrive.
@@ -55,14 +75,25 @@ class FaceCamera {
   double _msTotal = 0;
   final _window = Stopwatch();
 
-  /// Opens the first front camera (or any camera) and starts looking for
-  /// a face with the BlazeFace model at [modelPath].
-  static Future<FaceCamera> open(String modelPath) async {
+  /// The cameras on this device, by their platform name.
+  static Future<List<String>> cameraNames() async => [for (final c in await availableCameras()) c.name];
+
+  /// Opens the camera named [camera] (when it is there), else the first
+  /// front camera, else any camera, and starts looking for a face with the
+  /// BlazeFace model at [modelPath]. Throws when no picture arrives within
+  /// [firstFrame]: a camera that another app holds, or one that is switched
+  /// off or shuttered, opens without an error but sends nothing.
+  static Future<FaceCamera> open(
+    String modelPath, {
+    String? camera,
+    Duration firstFrame = const Duration(seconds: 8),
+  }) async {
     final cams = await availableCameras();
     if (cams.isEmpty) throw StateError('No camera was found.');
     final cam = cams.firstWhere(
-      (c) => c.lensDirection == CameraLensDirection.front,
-      orElse: () => cams.first,
+      (c) => c.name == camera,
+      orElse: () =>
+          cams.firstWhere((c) => c.lensDirection == CameraLensDirection.front, orElse: () => cams.first),
     );
     final controller = CameraController(
       cam,
@@ -74,10 +105,19 @@ class FaceCamera {
     final fc = FaceCamera._(controller, BlazeFaceDetector.open(modelPath));
     fc._window.start();
     await controller.startImageStream(fc._onFrame);
+    try {
+      await fc._first.future.timeout(firstFrame);
+    } on TimeoutException {
+      await fc.close();
+      throw CameraSilent(cam.name, firstFrame);
+    }
     return fc;
   }
 
+  final _first = Completer<void>();
+
   void _onFrame(CameraImage img) {
+    if (!_first.isCompleted) _first.complete();
     // One frame at a time; frames that arrive meanwhile are dropped.
     if (_busy || _closed) return;
     _busy = true;

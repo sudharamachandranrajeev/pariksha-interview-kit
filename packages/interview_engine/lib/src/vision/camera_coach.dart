@@ -42,7 +42,12 @@ abstract class CoachCamera {
 
   Future<bool> modelReady();
   Future<void> downloadModel({void Function(double share)? progress});
-  Future<CoachFeed> open();
+
+  /// The cameras on this device, by platform name ([cameraLabel] shows one).
+  Future<List<String>> cameras();
+
+  /// Opens [camera] when it is there, else the device's usual camera.
+  Future<CoachFeed> open({String? camera});
 }
 
 /// The device's camera with BlazeFace (camera on Android, camera_desktop on
@@ -62,7 +67,11 @@ class NativeCoachCamera implements CoachCamera {
       _models.download(model, onProgress: (got, total) => progress?.call(got / total));
 
   @override
-  Future<CoachFeed> open() async => _NativeFeed(await FaceCamera.open(_models.path(model)));
+  Future<List<String>> cameras() => FaceCamera.cameraNames();
+
+  @override
+  Future<CoachFeed> open({String? camera}) async =>
+      _NativeFeed(await FaceCamera.open(_models.path(model), camera: camera));
 }
 
 /// A feed that can also record opt-in video takes (J7).
@@ -175,14 +184,15 @@ class CameraCoach extends ChangeNotifier {
     return lensHint ? lens.current : null;
   }
 
-  /// Turns the camera on with [camera]. Off again with [turnOff].
-  Future<void> turnOn(CoachCamera camera) async {
+  /// Turns the camera on with [camera], using the device named [choice]
+  /// when there is one. Off again with [turnOff].
+  Future<void> turnOn(CoachCamera camera, {String? choice}) async {
     if (on || _opening) return;
     _opening = true;
     _error = null;
     _notify();
     try {
-      final feed = await camera.open();
+      final feed = await camera.open(camera: choice);
       if (_disposed) {
         await feed.close();
         return;

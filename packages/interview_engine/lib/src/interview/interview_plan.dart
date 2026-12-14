@@ -1083,6 +1083,7 @@ class InterviewDevice {
     this.ollamaModel = '',
     this.captions = true,
     this.captionScale = 1.25,
+    this.camera = '',
   });
 
   /// "Offline interview practice": on-device models only, plus the local
@@ -1105,6 +1106,10 @@ class InterviewDevice {
 
   static const minScale = 1.0, maxScale = 2.0;
 
+  /// The camera chosen for the setup check, by platform name; empty means
+  /// the device's usual camera.
+  final String camera;
+
   InterviewDevice copyWith({
     bool? offline,
     bool? localAi,
@@ -1112,6 +1117,7 @@ class InterviewDevice {
     String? ollamaModel,
     bool? captions,
     double? captionScale,
+    String? camera,
   }) => InterviewDevice(
     offline: offline ?? this.offline,
     localAi: localAi ?? this.localAi,
@@ -1119,6 +1125,7 @@ class InterviewDevice {
     ollamaModel: ollamaModel ?? this.ollamaModel,
     captions: captions ?? this.captions,
     captionScale: captionScale ?? this.captionScale,
+    camera: camera ?? this.camera,
   );
 
   Json toJson() => {
@@ -1128,6 +1135,7 @@ class InterviewDevice {
     'ollamaModel': ollamaModel,
     'captions': captions,
     'captionScale': captionScale,
+    'camera': camera,
   };
 
   factory InterviewDevice.fromJson(Json j) => InterviewDevice(
@@ -1140,5 +1148,6 @@ class InterviewDevice {
       final num n => n.toDouble().clamp(minScale, maxScale),
       _ => 1.25,
     },
+    camera: str(j['camera']),
   );
 }
