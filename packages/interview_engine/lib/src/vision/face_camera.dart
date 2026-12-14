@@ -7,6 +7,7 @@
 /// still dropped.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
@@ -29,6 +30,26 @@ Frame frameOf(CameraImage img) {
   final p = img.planes.first;
   return Frame.bgra(img.width, img.height, p.bytes, p.bytesPerRow);
 }
+
+/// A camera's platform name as people know it: desktop names carry the
+/// device path in brackets ("HD Camera (\\?\usb#...)"), which is dropped.
+String cameraLabel(String name) {
+  final m = RegExp(r'^(.*\S)\s*\((?:\\\\\?\\|/dev/)[^()]*\)$').firstMatch(name);
+  return m?.group(1) ?? name;
+}
+
+/// A camera that did not give a picture, with the reason the system gave
+/// (or what was seen, when the system gave none).
+class CameraUnavailable implements Exception {
+  const CameraUnavailable(this.camera, this.reason);
+  final String camera, reason;
+
+  @override
+  String toString() => '${cameraLabel(camera)} is not available: $reason';
+}
+
+String _reasonOf(CameraException e) =>
+    [e.code, if (e.description case final d? when d.isNotEmpty && d != e.code) d].join(': ');
 
 /// A camera with a face box. [boxes] and [fps] update as frames arrive.
 class FaceCamera {
@@ -55,14 +76,26 @@ class FaceCamera {
   double _msTotal = 0;
   final _window = Stopwatch();
 
-  /// Opens the first front camera (or any camera) and starts looking for
-  /// a face with the BlazeFace model at [modelPath].
-  static Future<FaceCamera> open(String modelPath) async {
+  /// The cameras on this device, by their platform name.
+  static Future<List<String>> cameraNames() async => [for (final c in await availableCameras()) c.name];
+
+  /// Opens the camera named [camera] (when it is there), else the first
+  /// front camera, else any camera, and starts looking for a face with the
+  /// BlazeFace model at [modelPath]. Throws [CameraUnavailable] with the
+  /// system's reason when the camera fails, and when it opens but no picture
+  /// arrives within [firstFrame] (it can open without an error and send
+  /// nothing).
+  static Future<FaceCamera> open(
+    String modelPath, {
+    String? camera,
+    Duration firstFrame = const Duration(seconds: 10),
+  }) async {
     final cams = await availableCameras();
     if (cams.isEmpty) throw StateError('No camera was found.');
     final cam = cams.firstWhere(
-      (c) => c.lensDirection == CameraLensDirection.front,
-      orElse: () => cams.first,
+      (c) => c.name == camera,
+      orElse: () =>
+          cams.firstWhere((c) => c.lensDirection == CameraLensDirection.front, orElse: () => cams.first),
     );
     final controller = CameraController(
       cam,
@@ -70,14 +103,45 @@ class FaceCamera {
       enableAudio: false,
       imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.yuv420 : ImageFormatGroup.bgra8888,
     );
-    await controller.initialize();
+    try {
+      await controller.initialize();
+    } on CameraException catch (e) {
+      await controller.dispose();
+      throw CameraUnavailable(cam.name, _reasonOf(e));
+    }
     final fc = FaceCamera._(controller, BlazeFaceDetector.open(modelPath));
     fc._window.start();
-    await controller.startImageStream(fc._onFrame);
+    // The platform reports a camera that stops or never starts sending
+    // (camera_desktop on Windows: after 8 seconds) as the controller's error.
+    void onError() {
+      final d = controller.value.errorDescription;
+      if (d != null && !fc._first.isCompleted) fc._first.completeError(CameraUnavailable(cam.name, d));
+    }
+
+    controller.addListener(onError);
+    try {
+      await controller.startImageStream(fc._onFrame);
+      await fc._first.future.timeout(
+        firstFrame,
+        onTimeout: () => throw CameraUnavailable(
+          cam.name,
+          'it opened but sent no picture in ${firstFrame.inSeconds} seconds, and the system gave no reason',
+        ),
+      );
+    } on Object catch (e) {
+      controller.removeListener(onError);
+      await fc.close();
+      if (e is CameraException) throw CameraUnavailable(cam.name, _reasonOf(e));
+      rethrow;
+    }
+    controller.removeListener(onError);
     return fc;
   }
 
+  final _first = Completer<void>();
+
   void _onFrame(CameraImage img) {
+    if (!_first.isCompleted) _first.complete();
     // One frame at a time; frames that arrive meanwhile are dropped.
     if (_busy || _closed) return;
     _busy = true;

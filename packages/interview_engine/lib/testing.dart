@@ -18,6 +18,7 @@ import 'src/json.dart';
 import 'src/video/video_takes.dart';
 import 'src/vision/blazeface.dart';
 import 'src/vision/camera_coach.dart';
+import 'src/vision/face_camera.dart' show CameraUnavailable;
 import 'src/vision/setup_check.dart';
 import 'src/voice/lab.dart' show Pcm;
 import 'src/voice/models.dart';
@@ -218,8 +219,15 @@ class FakeVideoRecorder implements VideoRecorder {
 /// is there; a download just flips it. With a [recorder], its feeds can
 /// record video takes.
 class FakeCamera implements CoachCamera {
-  FakeCamera({this.ready = true, this.recorder});
+  FakeCamera({this.ready = true, this.recorder, this.names = const ['Fake camera'], this.silent = const {}});
   bool ready;
+
+  /// The cameras it lists, and those that fail, with the reason given.
+  final List<String> names;
+  final Map<String, String> silent;
+
+  /// The camera each [open] asked for.
+  final asked = <String?>[];
   final VideoRecorder? recorder;
   final feeds = <FakeFeed>[];
   var downloads = 0;
@@ -234,7 +242,13 @@ class FakeCamera implements CoachCamera {
   }
 
   @override
-  Future<CoachFeed> open() async {
+  Future<List<String>> cameras() async => names;
+
+  @override
+  Future<CoachFeed> open({String? camera}) async {
+    asked.add(camera);
+    final name = names.contains(camera) ? camera! : names.first;
+    if (silent[name] case final why?) throw CameraUnavailable(name, why);
     final r = recorder;
     final f = r == null ? FakeFeed() : FakeRecordingFeed(r);
     feeds.add(f);

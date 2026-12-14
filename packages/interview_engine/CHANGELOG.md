@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.1
+
+Camera setup check: pick the camera, and say so when it sends no picture.
+
+- `CoachCamera.cameras()` lists the device's cameras; `open(camera:)` and `CameraCoach.turnOn(choice:)` use the
+  chosen one, else the front camera, else the first.
+- `FaceCamera.open` throws `CameraUnavailable` with the system's own reason when the camera fails to start,
+  reports an error (camera_desktop on Windows: "Camera started but no frames were received"), or sends no
+  picture in 10 seconds. Before, the check stayed on "Checking..." with a blank picture.
+- `cameraLabel` drops the device path from desktop camera names.
+- `InterviewDevice.camera`: the chosen camera, kept on this device only.
+- `FakeCamera(names:, silent:)` (camera name to reason) and `FakeCamera.asked` for tests.
+
 ## 0.5.0 (unreleased)
 
 A2: the challenging interviewer persona.
